@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Reel Atelier — Lemo-Opuscar &amp; VoiceStudio</title>
+  <title>Reel Atelier — Scripts, Director &amp; VoiceStudio</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -14,16 +14,22 @@
         <span class="brand-aperture" aria-hidden="true"></span>
         <div>
           <div class="brand-title">REEL ATELIER</div>
-          <div class="brand-sub">Lemo-Opuscar &middot; VoiceStudio Vulkan</div>
+          <div class="brand-sub">Scripts &middot; Lemo-Opuscar &middot; VoiceStudio</div>
         </div>
       </div>
 
       <nav class="main-nav" aria-label="Primary Views">
-        <button class="nav-tab is-active" data-view="studio" id="navStudioBtn" type="button">
+        <button class="nav-tab is-active" data-view="scripts" id="navScriptsBtn" type="button">
+          Scripts <span class="nav-badge" id="scriptsCountBadge">0</span>
+        </button>
+        <button class="nav-tab" data-view="studio" id="navStudioBtn" type="button">
           Studio Composer
         </button>
         <button class="nav-tab" data-view="vault" id="navVaultBtn" type="button">
           Video Vault <span class="nav-badge" id="vaultCountBadge">0</span>
+        </button>
+        <button class="nav-tab" data-view="failed" id="navFailedBtn" type="button">
+          Failed <span class="nav-badge is-alert" id="failedCountBadge" hidden>0</span>
         </button>
       </nav>
 
@@ -34,13 +40,72 @@
         </div>
         <button class="btn btn-ghost btn-sm" id="openSocialModalBtn" type="button">
           <span class="dot-inline" id="socialStatusDot"></span>
-          Social &amp; Zapier
+          Settings &amp; API
         </button>
       </div>
     </header>
 
+    <!-- Persistent Failed / Token-Wait Notification Bar -->
+    <div class="global-alert-bar" id="globalAlertBar" hidden>
+      <div class="alert-bar-copy">
+        <strong id="alertBarTitle">Render Interrupted</strong>
+        <span id="alertBarMsg">Saved audio/assets preserved on disk. Resume from checkpoint without losing progress.</span>
+      </div>
+      <div class="alert-bar-actions">
+        <button class="btn btn-primary btn-xs" id="alertResumeBtn" type="button">Resume Now</button>
+        <button class="btn btn-ghost btn-xs" id="alertOpenFailedBtn" type="button">View Failed Tab</button>
+      </div>
+    </div>
+
+    <!-- VIEW 0: HINDI/HINGLISH SCRIPT WRITER HUB (BEFORE STUDIO COMPOSER) -->
+    <main class="view-pane is-active" id="viewScripts">
+      <section class="plate">
+        <header class="scripts-toolbar">
+          <div>
+            <span class="step-tag">HINDI &middot; HINGLISH VIRAL REEL SCRIPTWRITER SKILL</span>
+            <h1 class="plate-title">Daily 10-Script Hook &amp; Story Inbox</h1>
+          </div>
+          <div class="scripts-gen-controls">
+            <input class="input input-sm" id="scriptTopicInput" type="text" placeholder="Topic (e.g. Papa, Late Night, Hustle...)" />
+            <select class="select select-sm" id="scriptToneSelect" title="Tone">
+              <option value="">Mixed Viral Arcs</option>
+              <option value="emotional family">Emotional / Family</option>
+              <option value="late night reflective">Late Night RJ</option>
+              <option value="quiet hustle">Quiet Hustle</option>
+              <option value="pattern interrupt">Reality Check</option>
+            </select>
+            <button class="btn btn-primary btn-sm" id="refreshScriptsBtn" type="button">
+              Refresh 10 Scripts
+            </button>
+          </div>
+        </header>
+
+        <div class="scripts-subbar">
+          <div class="segmented" role="tablist" aria-label="Script Buckets">
+            <button class="seg-btn is-active" data-stab="all" id="sTabAllBtn" type="button">
+              All Script <span class="tab-mini-count" id="sCountAll">0</span>
+            </button>
+            <button class="seg-btn" data-stab="approved" id="sTabApprovedBtn" type="button">
+              Approved <span class="tab-mini-count" id="sCountApproved">0</span>
+            </button>
+            <button class="seg-btn" data-stab="inProgress" id="sTabInProgressBtn" type="button">
+              In Progress <span class="tab-mini-count" id="sCountProgress">0</span>
+            </button>
+            <button class="seg-btn" data-stab="disapproved" id="sTabDisapprovedBtn" type="button">
+              Disapproved <span class="tab-mini-count" id="sCountDisapproved">0</span>
+            </button>
+          </div>
+          <span class="mono hint" id="scriptQuotaBadge">Script Engine Ready</span>
+        </div>
+
+        <div class="scripts-grid" id="scriptsList">
+          <div class="empty-note">Click <strong>Refresh 10 Scripts</strong> to generate 10 Hindi/Hinglish viral reel scripts with full voice, music, palette, and CTA direction.</div>
+        </div>
+      </section>
+    </main>
+
     <!-- VIEW 1: STUDIO COMPOSER -->
-    <main class="view-pane is-active" id="viewStudio">
+    <main class="view-pane" id="viewStudio">
       <div class="studio-grid">
         <!-- Left Column: Prompt, Voice, Visual Direction -->
         <section class="composer-column">
@@ -71,7 +136,7 @@
             <!-- Raw Prompt Mode -->
             <div id="rawPromptPane">
               <div class="prompt-toolbar">
-                <span class="hint">Paste your full prompt or idea; your laptop runs everything locally on GPU.</span>
+                <span class="hint">Paste your full prompt or idea; your laptop saves checkpoints at every step.</span>
                 <div class="tool-links">
                   <button class="link-btn" id="loadSamplePromptBtn" type="button">Load Papa Sample</button>
                   <button class="link-btn" id="parsePromptBtn" type="button">Unpack to Guided &rarr;</button>
@@ -151,7 +216,6 @@
               </div>
             </header>
 
-            <!-- Preloaded Voice Bank -->
             <div id="voicePreloadedPane">
               <div class="voice-toolbar">
                 <span class="hint" id="voiceCountHint">Scanning E:\VoiceStudio\voices&hellip;</span>
@@ -163,12 +227,11 @@
               <div class="voice-grid" id="voiceBankList"></div>
             </div>
 
-            <!-- Auto Voice -->
             <div id="voiceAutoPane" hidden>
               <div class="auto-voice-box">
                 <div class="auto-badge">AUTO-CAST DIRECTOR</div>
                 <p class="hint">
-                  Automatically pairs the best saved voice clone or synthesizes an age/tone-matched Hindi or English voice directly from your script cues and prompt direction (e.g. &ldquo;male deep narrator&rdquo; &rarr; Elder/Deep reference, &ldquo;late night RJ&rdquo; &rarr; Charvi bank).
+                  Automatically pairs the best saved voice clone or synthesizes an age/tone-matched Hindi or English voice directly from your script cues and prompt direction.
                 </p>
                 <div class="field-row two-col mt-10">
                   <div class="field-group">
@@ -187,7 +250,6 @@
               </div>
             </div>
 
-            <!-- Voice Design -->
             <div id="voiceDesignPane" hidden>
               <div class="field-row four-col">
                 <div class="field-group">
@@ -225,7 +287,6 @@
               </div>
             </div>
 
-            <!-- Audition Bar -->
             <div class="audition-bar">
               <input
                 class="input grow"
@@ -262,7 +323,7 @@
             <div class="engine-mode-bar mt-12">
               <span class="field-label">Laptop Execution Mode:</span>
               <div class="segmented" role="tablist" aria-label="Execution Mode">
-                <button class="seg-btn is-active" id="execAutoBtn" data-exec="auto" type="button">Auto GPU Render (~2-3m)</button>
+                <button class="seg-btn is-active" id="execAutoBtn" data-exec="auto" type="button">Auto GPU Render (Safe SwiftShader)</button>
                 <button class="seg-btn" id="execQueueBtn" data-exec="queue_antigravity" type="button">Antigravity Queue (_queue)</button>
               </div>
             </div>
@@ -285,7 +346,7 @@
           </article>
         </section>
 
-        <!-- Right Column: Live % Progress, ETA & Queue -->
+        <!-- Right Column: Live % Progress, Pause/Play, Auto-Resume & Queue -->
         <aside class="monitor-column">
           <article class="plate console-plate">
             <header class="plate-head">
@@ -303,11 +364,15 @@
               <div class="stage-step" data-stage="render">4. Video &amp; IG</div>
             </div>
 
-            <!-- Live Percentage + ETA Readout -->
+            <!-- Live Percentage + ETA + Pause/Play Controls -->
             <div class="progress-meter-wrap" id="progressMeterWrap">
               <div class="progress-top-row">
                 <span class="progress-pct mono" id="jobPercentText">0%</span>
-                <span class="progress-eta mono" id="jobEtaText">Est. 2m 10s when started</span>
+                <div class="progress-controls">
+                  <span class="progress-eta mono" id="jobEtaText">Est. 2m 10s when started</span>
+                  <button class="btn btn-secondary btn-xs" id="jobPauseBtn" type="button" hidden>Pause</button>
+                  <button class="btn btn-primary btn-xs" id="jobResumeBtn" type="button" hidden>Play / Resume</button>
+                </div>
               </div>
               <div class="progress-bar-bg">
                 <div class="progress-bar-fill" id="jobProgressBar" style="width: 0%"></div>
@@ -331,8 +396,8 @@
               </div>
             </div>
 
-            <pre class="log-terminal" id="jobLogOutput">Select or paste a reel prompt, choose Pre-loaded or Auto voice, and click "Generate Reel Video".
-Everything runs on your laptop's Vulkan GPU &amp; Lemo-Opuscar renderer, even if you close this tab and reopen from your phone later.</pre>
+            <pre class="log-terminal" id="jobLogOutput">Select or generate a script, or paste a prompt, and click "Generate Reel Video".
+Checkpoints save partial voice &amp; render assets so Pause / Failed jobs Resume without losing progress.</pre>
           </article>
 
           <article class="plate queue-plate">
@@ -351,10 +416,9 @@ Everything runs on your laptop's Vulkan GPU &amp; Lemo-Opuscar renderer, even if
       </div>
     </main>
 
-    <!-- VIEW 2: VIDEO VAULT (HISTORY + ONE-CLICK POST INSTA / POST YT) -->
+    <!-- VIEW 2: VIDEO VAULT -->
     <main class="view-pane" id="viewVault">
       <div class="vault-layout">
-        <!-- Left Rail: All History Videos with direct Post Insta & Post YT buttons -->
         <section class="vault-list-pane">
           <header class="vault-toolbar">
             <div>
@@ -372,7 +436,6 @@ Everything runs on your laptop's Vulkan GPU &amp; Lemo-Opuscar renderer, even if
           </div>
         </section>
 
-        <!-- Right Theatre Inspector -->
         <aside class="vault-inspector" id="vaultInspector">
           <div class="inspector-empty" id="inspectorEmpty">
             Select a reel from History to inspect telemetry, captions, treatment notes, or publish directly.
@@ -395,7 +458,6 @@ Everything runs on your laptop's Vulkan GPU &amp; Lemo-Opuscar renderer, even if
 
                 <div class="telemetry-grid mono" id="inspTelemetryGrid"></div>
 
-                <!-- Primary One-Click Actions -->
                 <div class="insp-publish-actions">
                   <button class="btn btn-insta" id="inspPostInstaBtn" type="button">Post Insta</button>
                   <button class="btn btn-yt" id="inspPostYtBtn" type="button">Post YT</button>
@@ -405,7 +467,6 @@ Everything runs on your laptop's Vulkan GPU &amp; Lemo-Opuscar renderer, even if
                   <button class="btn btn-ghost btn-sm" id="inspLoadStudioBtn" type="button">Remix</button>
                 </div>
 
-                <!-- Editable Social Post Copy -->
                 <div class="social-copy-box">
                   <div class="copy-head">
                     <label class="field-label" for="inspSocialTitle">Reel / Shorts Title &amp; Caption</label>
@@ -417,7 +478,6 @@ Everything runs on your laptop's Vulkan GPU &amp; Lemo-Opuscar renderer, even if
               </div>
             </div>
 
-            <!-- Treatment / SRT / Credits Info Tabs -->
             <div class="info-tabs-bar">
               <div class="segmented">
                 <button class="seg-btn is-active" data-infotab="treatment" type="button">Treatment</button>
@@ -431,9 +491,29 @@ Everything runs on your laptop's Vulkan GPU &amp; Lemo-Opuscar renderer, even if
         </aside>
       </div>
     </main>
+
+    <!-- VIEW 3: FAILED & PAUSED RECOVERY TAB (BESIDE VIDEO VAULT) -->
+    <main class="view-pane" id="viewFailed">
+      <section class="plate">
+        <header class="plate-head">
+          <div>
+            <span class="step-tag">CHECKPOINT RECOVERY &middot; ASSET REUSE</span>
+            <h1 class="plate-title">Failed, Paused &amp; Token-Waiting Reels</h1>
+            <p class="hint" style="margin: 4px 0 0;">
+              Partial audio &amp; textures are preserved cleanly so <strong>Resume</strong> continues where work stopped. Discard unused failed builds anytime to save disk space.
+            </p>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="refreshFailedBtn" type="button">Refresh Status</button>
+        </header>
+
+        <div class="failed-list" id="failedJobsList">
+          <div class="empty-note">All clear &mdash; no failed or paused jobs.</div>
+        </div>
+      </section>
+    </main>
   </div>
 
-  <!-- Remote PIN Unlock Overlay (shown ONLY on remote GitHub Pages / Tunnel access when locked) -->
+  <!-- Remote PIN Unlock Overlay -->
   <div class="modal-backdrop" id="pinModal" hidden>
     <div class="modal-dialog pin-dialog" role="dialog" aria-modal="true" aria-labelledby="pinModalTitle">
       <header class="modal-head">
@@ -444,7 +524,7 @@ Everything runs on your laptop's Vulkan GPU &amp; Lemo-Opuscar renderer, even if
       </header>
       <div class="modal-body">
         <div class="field-group">
-          <label class="field-label" for="remoteBackendInput">Laptop Tunnel HTTPS URL (auto-loaded from GitHub Pages)</label>
+          <label class="field-label" for="remoteBackendInput">Laptop Tunnel HTTPS URL</label>
           <input class="input mono" id="remoteBackendInput" type="url" placeholder="https://....trycloudflare.com" />
         </div>
         <div class="field-group mt-10">
@@ -459,13 +539,13 @@ Everything runs on your laptop's Vulkan GPU &amp; Lemo-Opuscar renderer, even if
     </div>
   </div>
 
-  <!-- Social, Zapier & Remote Access Modal -->
+  <!-- Settings, Gemini AI, Zapier & Remote Access Modal -->
   <div class="modal-backdrop" id="socialModal" hidden>
     <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="socialModalTitle">
       <header class="modal-head">
         <div>
-          <span class="step-tag">PHONE REMOTE &middot; ZAPIER &middot; DIRECT API</span>
-          <h2 class="plate-title" id="socialModalTitle">Publishing &amp; Remote Phone Setup</h2>
+          <span class="step-tag">REMOTE &middot; GEMINI QUOTA &middot; ZAPIER &middot; DIRECT API</span>
+          <h2 class="plate-title" id="socialModalTitle">Studio Settings &amp; Publishing</h2>
         </div>
         <button class="btn btn-ghost btn-xs" id="closeSocialModalBtn" type="button">&times; Close</button>
       </header>
@@ -484,31 +564,43 @@ Everything runs on your laptop's Vulkan GPU &amp; Lemo-Opuscar renderer, even if
             </div>
             <div class="field-group">
               <label class="field-label" for="studioPinSettingInput">Studio Access PIN (for Phone)</label>
-              <input class="input mono" id="studioPinSettingInput" type="text" placeholder="e.g. 4821" />
+              <input class="input mono" id="studioPinSettingInput" type="text" placeholder="e.g. 5705" />
             </div>
+          </div>
+        </section>
+
+        <!-- Gemini API Key & Token Auto-Resume -->
+        <section class="cred-section">
+          <div class="cred-head">
+            <h3>Gemini Script Writer &amp; Token Quota Guard</h3>
+            <span class="cred-badge" id="geminiCredBadge">Built-in Engine</span>
+          </div>
+          <p class="hint" style="margin: 0 0 8px;">
+            Optional: add a Gemini API key for custom 10-script AI batches (local Built-in Hindi-Hinglish Script Engine always works free without limits; if Gemini hits 429 quota, tasks pause cleanly &amp; auto-resume).
+          </p>
+          <div class="field-group">
+            <label class="field-label" for="geminiApiKeyInput">Gemini API Key (optional)</label>
+            <input class="input mono" id="geminiApiKeyInput" type="password" placeholder="AIza..." />
           </div>
         </section>
 
         <!-- Zapier Webhooks -->
         <section class="cred-section">
           <div class="cred-head">
-            <h3>Zapier One-Click Auto-Posting (Phone &rarr; Laptop &rarr; Insta / YT)</h3>
+            <h3>Zapier One-Click Auto-Posting</h3>
             <span class="cred-badge" id="zapierCredBadge">Not Set</span>
           </div>
-          <p class="hint" style="margin: 0 0 10px;">
-            Create a Zap with <strong>Webhooks by Zapier (Catch Hook)</strong> sending <code>video_url</code>, <code>title</code>, <code>caption</code> to <strong>YouTube (Upload Video)</strong> / <strong>Instagram for Business (Publish Video)</strong>. Your laptop generates a signed temporary HTTPS <code>.mp4</code> URL automatically.
-          </p>
           <div class="field-group">
-            <label class="field-label" for="zapSharedInput">Zapier Unified Webhook URL (handles both or routes by platform)</label>
+            <label class="field-label" for="zapSharedInput">Zapier Unified Webhook URL</label>
             <input class="input mono" id="zapSharedInput" type="url" placeholder="https://hooks.zapier.com/hooks/catch/..." />
           </div>
           <div class="field-row two-col mt-8">
             <div class="field-group">
-              <label class="field-label" for="zapInstaInput">Instagram-Only Webhook URL (optional)</label>
+              <label class="field-label" for="zapInstaInput">Instagram-Only Webhook URL</label>
               <input class="input mono" id="zapInstaInput" type="url" placeholder="https://hooks.zapier.com/hooks/catch/..." />
             </div>
             <div class="field-group">
-              <label class="field-label" for="zapYtInput">YouTube-Only Webhook URL (optional)</label>
+              <label class="field-label" for="zapYtInput">YouTube-Only Webhook URL</label>
               <input class="input mono" id="zapYtInput" type="url" placeholder="https://hooks.zapier.com/hooks/catch/..." />
             </div>
           </div>

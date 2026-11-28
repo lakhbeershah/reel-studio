@@ -28,7 +28,13 @@ const isLocalHost = ['127.0.0.1', 'localhost'].includes(location.hostname) && lo
 const state = {
   apiBase: isLocalHost ? '' : (localStorage.getItem('reelStudioApiBase') || ''),
   pin: localStorage.getItem('reelStudioPin') || '',
-  view: 'studio',
+  view: 'scripts',
+  scriptTab: 'all', // 'all' | 'approved' | 'inProgress' | 'disapproved'
+  scripts: [],
+  scriptCounts: { all: 0, approved: 0, inProgress: 0, disapproved: 0 },
+  quotaState: {},
+  failedOrPaused: [],
+  alertTargetJobId: null,
   promptMode: 'raw',
   executionMode: 'auto',
   voiceMode: 'preloaded',
@@ -41,9 +47,11 @@ const state = {
   activeInfoTab: 'treatment',
   publishStatus: {},
   activeJobId: null,
+  activeJobStatus: null,
   pollingJobId: null,
   lastGeneratedOutPath: null,
   lastGeneratedSlug: null,
+  notifiedFailedIds: new Set(),
 };
 
 const $ = id => document.getElementById(id);
@@ -130,7 +138,7 @@ function formatDate(iso) {
   }
 }
 
-// Remote GitHub Pages Discovery + PIN Modal
+// Fast Tunnel Discovery bypassing 10-min GitHub Pages CDN Cache via GitHub API
 async function resolveRemoteBackendConfig() {
   const qp = new URLSearchParams(location.search);
   if (qp.get('api')) {
@@ -142,17 +150,35 @@ async function resolveRemoteBackendConfig() {
     localStorage.setItem('reelStudioPin', state.pin);
   }
   if (isLocalHost) return;
-  try {
-    const r = await fetch(`./backend.json?t=${Date.now()}`, { cache: 'no-store' });
-    if (r.ok) {
-      const cfg = await r.json();
-      if (cfg.apiBase && /^https?:\/\//i.test(cfg.apiBase)) {
-        state.apiBase = cfg.apiBase.replace(/\/+$/, '');
-        localStorage.setItem('reelStudioApiBase', state.apiBase);
-      }
-    }
-  } catch {}
-  if (!state.apiBase && !/\.github\.io$/i.test(location.hostname) && /^https?:/i.test(location.protocol)) {
+
+  const candidates = [];
+  const pStatic = fetch(`./backend.json?t=${Date.now()}`, { cache: 'no-store' })
+    .then(r => (r.ok ? r.json() : null))
+    .catch(() => null);
+
+  // GitHub Contents API reflects `git push` in <1s instead of Fastly 600s CDN cache
+  let pApi = Promise.resolve(null);
+  if (/\.github\.io$/i.test(location.hostname)) {
+    const owner = location.hostname.split('.')[0];
+    const repo = location.pathname.split('/').filter(Boolean)[0] || 'reel-studio';
+    pApi = fetch(`https://api.github.com/repos/${owner}/${repo}/contents/backend.json?t=${Date.now()}`, { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(meta => {
+        if (!meta?.content) return null;
+        return JSON.parse(atob(meta.content.replace(/\s+/g, '')));
+      })
+      .catch(() => null);
+  }
+
+  const [sCfg, aCfg] = await Promise.all([pStatic, pApi]);
+  if (sCfg?.apiBase) candidates.push(sCfg);
+  if (aCfg?.apiBase) candidates.push(aCfg);
+  candidates.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+
+  if (candidates.length && /^https?:\/\//i.test(candidates[0].apiBase) && !qp.get('api')) {
+    state.apiBase = candidates[0].apiBase.replace(/\/+$/, '');
+    localStorage.setItem('reelStudioApiBase', state.apiBase);
+  } else if (!state.apiBase && !/\.github\.io$/i.test(location.hostname) && /^https?:/i.test(location.protocol)) {
     state.apiBase = location.origin;
   }
 }
@@ -169,12 +195,14 @@ function showPinModal(errMsg = '') {
   $('pinModal').hidden = false;
 }
 
-// View switching
+// Top Nav Switcher
 function switchView(viewName) {
   state.view = viewName;
   document.querySelectorAll('.nav-tab').forEach(b => b.classList.toggle('is-active', b.dataset.view === viewName));
+  $('viewScripts').classList.toggle('is-active', viewName === 'scripts');
   $('viewStudio').classList.toggle('is-active', viewName === 'studio');
   $('viewVault').classList.toggle('is-active', viewName === 'vault');
+  $('viewFailed').classList.toggle('is-active', viewName === 'failed');
 }
 
 function setPromptMode(mode) {
@@ -270,7 +298,373 @@ function parseRawPromptIntoFields(raw) {
   toast('Prompt unpacked into Guided Director Brief.', 'success');
 }
 
-// Voice Mode & Bank Rendering
+// ==================== SCRIPTS HUB ====================
+function setScriptTab(tab) {
+  state.scriptTab = tab;
+  document.querySelectorAll('[data-stab]').forEach(b => b.classList.toggle('is-active', b.dataset.stab === tab));
+  renderScriptsList();
+}
+
+function loadScriptIntoComposer(scr) {
+  $('reelTitleInput').value = scr.title || 'Reel Studio';
+  $('rawPromptInput').value = scr.rawPrompt || '';
+  $('scriptInput').value = scr.script || '';
+  $('charactersWorldInput').value = scr.charactersWorld || '';
+  $('paletteMoodInput').value = scr.paletteMood || '';
+  $('musicVibeInput').value = scr.musicVibe || '';
+  $('endingCtaInput').value = scr.endingCta || '';
+  $('targetDurInput').value = scr.targetDur || 22;
+
+  const opt = Array.from($('styleSelect').options).find(o => o.value === scr.styleSlug);
+  if (opt) $('styleSelect').value = opt.value;
+
+  const vMatch = scr.voicePref === 'male'
+    ? (state.voices.find(v => v.name === 'v1_eld.wav') || state.voices[0])
+    : (state.voices.find(v => v.name.startsWith('charvi_')) || state.voices[0]);
+  if (vMatch) {
+    setVoiceMode('preloaded');
+    selectVoice(vMatch);
+  }
+  setPromptMode('guided');
+  switchView('studio');
+  toast(`Loaded "${scr.title}" into Studio Composer.`, 'info');
+}
+
+function renderScriptsList() {
+  const c = state.scriptCounts || { all: 0, approved: 0, inProgress: 0, disapproved: 0 };
+  $('scriptsCountBadge').textContent = String(c.all || 0);
+  $('sCountAll').textContent = String(c.all || 0);
+  $('sCountApproved').textContent = String(c.approved || 0);
+  $('sCountProgress').textContent = String(c.inProgress || 0);
+  $('sCountDisapproved').textContent = String(c.disapproved || 0);
+
+  if (state.quotaState?.message) {
+    $('scriptQuotaBadge').textContent = state.quotaState.message;
+  }
+
+  let items = [];
+  if (state.scriptTab === 'all') items = state.scripts.filter(s => s.status === 'all');
+  else if (state.scriptTab === 'approved') items = state.scripts.filter(s => s.status === 'approved');
+  else if (state.scriptTab === 'disapproved') items = state.scripts.filter(s => s.status === 'disapproved');
+  else if (state.scriptTab === 'inProgress') {
+    items = state.scripts.filter(s => ['queued', 'rendering', 'paused', 'waiting_tokens'].includes(s.renderState));
+  }
+
+  const box = $('scriptsList');
+  if (!items.length) {
+    const emptyMsg = state.scriptTab === 'all'
+      ? 'Inbox is empty! Click <strong>Refresh 10 Scripts</strong> above to generate 10 fresh Hindi/Hinglish scripts.'
+      : `No scripts in <strong>${esc(state.scriptTab)}</strong> right now.`;
+    box.innerHTML = `<div class="empty-note">${emptyMsg}</div>`;
+    return;
+  }
+
+  box.innerHTML = '';
+  for (const s of items) {
+    const card = document.createElement('article');
+    card.className = 'script-card';
+
+    let stateBadge = '';
+    if (s.renderState && s.renderState !== 'none') {
+      const cls = s.renderState === 'failed' ? 'is-warn' : 'is-state';
+      const label = s.renderState === 'rendering' && s.jobProgress != null
+        ? `RENDERING ${s.jobProgress}%`
+        : s.renderState.toUpperCase();
+      stateBadge = `<span class="script-pill ${cls}">${esc(label)}</span>`;
+    }
+
+    card.innerHTML = `
+      <div class="script-card-head">
+        <div>
+          <h3 class="script-card-title">${esc(s.title)}</h3>
+          <div class="script-tags mt-8">
+            <span class="script-pill">${esc(s.category)}</span>
+            <span class="script-pill">${esc(s.hookType)}</span>
+            <span class="script-pill">${esc(s.styleSlug)}</span>
+            <span class="script-pill">${esc(s.targetDur || 22)}s</span>
+            ${stateBadge}
+          </div>
+        </div>
+      </div>
+      <div class="script-body">${esc(s.script)}</div>
+      <div class="script-meta-row">
+        <span><strong>Voice:</strong> ${esc(s.voiceTitle)}</span>
+        <span><strong>Visual:</strong> ${esc(s.charactersWorld)}</span>
+        <span><strong>Music:</strong> ${esc(s.musicVibe)} &middot; <strong>CTA:</strong> ${esc(s.endingCta)}</span>
+      </div>
+      <div class="script-card-actions"></div>
+    `;
+
+    const actRow = card.querySelector('.script-card-actions');
+
+    if (s.status === 'all') {
+      const appBtn = document.createElement('button');
+      appBtn.className = 'btn btn-sage btn-xs';
+      appBtn.textContent = 'Approve';
+      appBtn.addEventListener('click', () => decideScript(s.id, 'approved'));
+
+      const disBtn = document.createElement('button');
+      disBtn.className = 'btn btn-danger btn-xs';
+      disBtn.textContent = 'Disapprove';
+      disBtn.addEventListener('click', () => decideScript(s.id, 'disapproved'));
+
+      const editBtn = document.createElement('button');
+      editBtn.className = 'btn btn-ghost btn-xs';
+      editBtn.textContent = 'Edit in Studio';
+      editBtn.addEventListener('click', () => loadScriptIntoComposer(s));
+
+      actRow.append(appBtn, disBtn, editBtn);
+    } else if (s.status === 'approved') {
+      const createBtn = document.createElement('button');
+      createBtn.className = 'btn btn-primary btn-xs';
+      const busy = ['queued', 'rendering', 'paused', 'waiting_tokens'].includes(s.renderState);
+      createBtn.textContent = busy ? (s.renderState === 'done' ? 'Re-Create' : 'Queued / Active') : 'Create Video';
+      createBtn.disabled = busy;
+      createBtn.addEventListener('click', () => createVideoFromScript(s.id, createBtn));
+
+      const editBtn = document.createElement('button');
+      editBtn.className = 'btn btn-secondary btn-xs';
+      editBtn.textContent = 'Open in Composer';
+      editBtn.addEventListener('click', () => loadScriptIntoComposer(s));
+
+      const dropBtn = document.createElement('button');
+      dropBtn.className = 'btn btn-ghost btn-xs';
+      dropBtn.textContent = 'Disapprove';
+      dropBtn.addEventListener('click', () => decideScript(s.id, 'disapproved'));
+
+      actRow.append(createBtn, editBtn, dropBtn);
+    } else if (s.status === 'disapproved') {
+      const restoreBtn = document.createElement('button');
+      restoreBtn.className = 'btn btn-secondary btn-xs';
+      restoreBtn.textContent = 'Restore to Inbox';
+      restoreBtn.addEventListener('click', () => decideScript(s.id, 'all'));
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'btn btn-danger btn-xs';
+      delBtn.textContent = 'Delete';
+      delBtn.addEventListener('click', () => deleteScript(s.id));
+
+      actRow.append(restoreBtn, delBtn);
+    }
+
+    if (s.jobId && ['paused', 'failed', 'waiting_tokens'].includes(s.renderState)) {
+      const resBtn = document.createElement('button');
+      resBtn.className = 'btn btn-sage btn-xs';
+      resBtn.textContent = 'Resume Render';
+      resBtn.addEventListener('click', () => resumeJob(s.jobId));
+      actRow.appendChild(resBtn);
+    }
+
+    box.appendChild(card);
+  }
+}
+
+async function loadScripts() {
+  try {
+    const res = await api('/api/scripts');
+    state.scripts = res.scripts || [];
+    state.scriptCounts = res.counts || state.scriptCounts;
+    if (res.quota) state.quotaState = res.quota;
+    renderScriptsList();
+  } catch {}
+}
+
+async function refreshTenScripts() {
+  const btn = $('refreshScriptsBtn');
+  btn.disabled = true;
+  btn.textContent = 'Generating 10…';
+  try {
+    const res = await api('/api/scripts/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        topic: $('scriptTopicInput').value.trim(),
+        tone: $('scriptToneSelect').value,
+        useAi: true,
+      }),
+    });
+    state.scripts = res.scripts || [];
+    state.scriptCounts = res.counts || state.scriptCounts;
+    if (res.quota) state.quotaState = res.quota;
+    setScriptTab('all');
+    if (res.quotaWarning) {
+      toast(res.quotaWarning.message, 'info', 6000);
+    } else {
+      toast(`Generated ${res.added || 10} fresh Hindi/Hinglish scripts (${res.sourceLabel})!`, 'success');
+    }
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Refresh 10 Scripts';
+  }
+}
+
+async function decideScript(id, status) {
+  try {
+    const res = await api('/api/scripts/decide', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, status }),
+    });
+    state.scripts = res.scripts || [];
+    state.scriptCounts = res.counts || state.scriptCounts;
+    renderScriptsList();
+    toast(status === 'approved' ? 'Moved to Approved!' : status === 'disapproved' ? 'Moved to Disapproved.' : 'Restored to All Script.', 'info', 2500);
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+async function deleteScript(id) {
+  try {
+    const res = await api('/api/scripts/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    state.scripts = res.scripts || [];
+    state.scriptCounts = res.counts || state.scriptCounts;
+    renderScriptsList();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+async function createVideoFromScript(id, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Queuing…'; }
+  try {
+    const res = await api('/api/scripts/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    state.scripts = res.scripts || [];
+    state.scriptCounts = res.counts || state.scriptCounts;
+    renderScriptsList();
+    toast(`Queued "${res.slug}" on laptop GPU! Tracking live in Studio Composer.`, 'success');
+    state.activeJobId = res.jobId;
+    startJobWatcher(res.jobId, res.slug);
+  } catch (err) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Create Video'; }
+    toast(err.message, 'error');
+  }
+}
+
+// ==================== FAILED / PAUSED RECOVERY ====================
+function renderFailedView() {
+  const list = $('failedJobsList');
+  const badge = $('failedCountBadge');
+  const items = state.failedOrPaused || [];
+
+  badge.textContent = String(items.length);
+  badge.hidden = items.length === 0;
+
+  // Global alert bar for failures or token waits
+  const urgent = items.find(j => j.status === 'error' || j.status === 'waiting_tokens');
+  if (urgent) {
+    state.alertTargetJobId = urgent.id;
+    $('globalAlertBar').hidden = false;
+    $('alertBarTitle').textContent = urgent.status === 'waiting_tokens'
+      ? `Token Limit Pause: ${urgent.slug}`
+      : `Render Failed: ${urgent.slug}`;
+    $('alertBarMsg').textContent = urgent.status === 'waiting_tokens'
+      ? 'Waiting for Gemini quota reset — auto-resume is armed.'
+      : (urgent.error || 'Saved checkpoint preserved — resume without losing completed audio/assets.');
+    if (urgent.status === 'error' && !state.notifiedFailedIds.has(urgent.id)) {
+      state.notifiedFailedIds.add(urgent.id);
+      toast(`Failed: "${urgent.slug}" — tap Failed tab or Resume Now!`, 'error', 8000);
+    }
+  } else {
+    $('globalAlertBar').hidden = true;
+  }
+
+  if (!items.length) {
+    list.innerHTML = '<div class="empty-note">All clear &mdash; no failed or paused jobs.</div>';
+    return;
+  }
+
+  list.innerHTML = '';
+  for (const j of items) {
+    const card = document.createElement('article');
+    card.className = `failed-card${j.status !== 'error' ? ' is-paused' : ''}`;
+    const assetsHtml = (j.savedAssets || []).length
+      ? j.savedAssets.map(a => `<span class="asset-chip">Saved: ${esc(a)}</span>`).join('')
+      : '<span class="hint">Checkpoint initialized</span>';
+    const label = j.status === 'waiting_tokens' ? 'WAITING TOKENS (AUTO-RESUME ON)'
+      : j.status === 'paused' ? 'PAUSED BY USER' : 'FAILED';
+
+    card.innerHTML = `
+      <div class="failed-info">
+        <div class="failed-title">${esc(j.brief?.title || j.slug)} <span class="script-pill is-warn">${label} · ${j.progress || 0}%</span></div>
+        <div class="failed-err">${esc(j.error || j.stage || '')} &middot; ${esc(formatDate(j.updatedAt || j.startedAt))}</div>
+        <div class="failed-assets">${assetsHtml}</div>
+      </div>
+      <div class="failed-actions">
+        <button class="btn btn-sage btn-sm act-resume" type="button">Play / Resume</button>
+        <button class="btn btn-danger btn-sm act-discard" type="button">Discard &amp; Clean</button>
+      </div>
+    `;
+    card.querySelector('.act-resume').addEventListener('click', () => resumeJob(j.id));
+    card.querySelector('.act-discard').addEventListener('click', () => discardJob(j.id));
+    list.appendChild(card);
+  }
+}
+
+async function pauseActiveJob() {
+  if (!state.activeJobId) return;
+  $('jobPauseBtn').disabled = true;
+  try {
+    const res = await api('/api/jobs/pause', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: state.activeJobId, reason: 'user' }),
+    });
+    updateProgressUI(res.job);
+    await refreshActiveAndFailedState();
+    toast('Paused cleanly — completed audio & textures saved for Resume.', 'info');
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    $('jobPauseBtn').disabled = false;
+  }
+}
+
+async function resumeJob(jobId) {
+  if (!jobId) return;
+  try {
+    const res = await api('/api/jobs/resume', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: jobId }),
+    });
+    const j = res.job;
+    state.activeJobId = j.id;
+    applyRenderRunningState(j);
+    switchView('studio');
+    startJobWatcher(j.id, j.slug);
+    await refreshActiveAndFailedState();
+    toast(`Resuming "${j.slug}" from saved checkpoint!`, 'success');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+async function discardJob(jobId) {
+  try {
+    await api('/api/jobs/discard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: jobId }),
+    });
+    await refreshActiveAndFailedState();
+    toast('Discarded partial folder and freed disk space.', 'info');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+// ==================== VOICE & STYLE CONTROLS ====================
 function setVoiceMode(mode) {
   state.voiceMode = mode;
   $('vModePreloadedBtn').classList.toggle('is-active', mode === 'preloaded');
@@ -293,7 +687,6 @@ function renderVoiceBank() {
     box.innerHTML = '<div class="empty-note">No .wav / .mp3 voices found. Upload one or switch to Auto Voice.</div>';
     return;
   }
-
   box.innerHTML = '';
   for (const v of state.voices) {
     const isSel = state.selectedVoice?.path === v.path;
@@ -394,16 +787,27 @@ function buildPayload() {
   };
 }
 
-// Progress & Stage Tracker
+// ==================== PROGRESS & POLLING ====================
 function updateProgressUI(job) {
+  state.activeJobStatus = job.status;
   const pct = Math.max(0, Math.min(100, Math.round(job.progress ?? (job.status === 'done' ? 100 : 0))));
   $('jobPercentText').textContent = `${pct}%`;
   $('jobProgressBar').style.width = `${pct}%`;
   $('jobEtaText').textContent = job.status === 'done'
     ? 'Completed'
-    : job.status === 'error'
-      ? 'Stopped'
-      : formatEta(job.etaSeconds);
+    : job.status === 'paused' ? 'Paused'
+    : job.status === 'waiting_tokens' ? 'Waiting for tokens'
+    : job.status === 'error' ? 'Failed'
+    : formatEta(job.etaSeconds);
+
+  $('jobPauseBtn').hidden = job.status !== 'running';
+  $('jobResumeBtn').hidden = !['paused', 'waiting_tokens', 'error'].includes(job.status);
+
+  if (job.status === 'paused' || job.status === 'waiting_tokens') {
+    $('jobStatusPill').className = 'status-pill is-running';
+    $('jobStatusPill').textContent = job.status === 'waiting_tokens' ? 'WAIT TOKENS' : 'PAUSED';
+    $('jobTitleHeading').textContent = job.stage || 'Paused';
+  }
 
   const s = (job.stage || '').toLowerCase();
   let activeIdx = -1;
@@ -411,7 +815,7 @@ function updateProgressUI(job) {
   else if (/render|master|mux|1080x1920|poster|frames/.test(s)) activeIdx = 3;
   else if (/score|piano|cello|mix/.test(s)) activeIdx = 2;
   else if (/caption|align|srt/.test(s)) activeIdx = 1;
-  else if (/voice|synthesiz|omnivoice|prepar/.test(s)) activeIdx = 0;
+  else if (/voice|synthesiz|omnivoice|prepar|reus/.test(s)) activeIdx = 0;
 
   document.querySelectorAll('#stageTrack .stage-step').forEach((el, idx) => {
     el.classList.toggle('is-done', idx < activeIdx);
@@ -435,6 +839,13 @@ async function pollJob(jobId, { onUpdate, onDone, onError }) {
         const job = await api(`/api/jobs?id=${encodeURIComponent(jobId)}`);
         onUpdate?.(job);
         if (job.status === 'done') { onDone?.(job); break; }
+        if (job.status === 'paused' || job.status === 'waiting_tokens') {
+          onUpdate?.(job);
+          if (job.status === 'paused') break;
+          // Keep slow heartbeat polling when waiting_tokens for Auto-Resume
+          await new Promise(r => setTimeout(r, 4000));
+          continue;
+        }
         if (job.status === 'error') { onError?.(job); break; }
       } catch (err) {
         onError?.({ error: err.message });
@@ -473,39 +884,64 @@ async function applyRenderDoneState(job) {
     $('generatedResultSpecs').textContent = '1080x1920 · Rec.709 IG Master';
     $('generatedVideoPlayer').src = mediaUrl(job.outPath);
   }
-  await loadHistory(job.slug);
+  await Promise.allSettled([loadHistory(job.slug), loadScripts(), refreshActiveAndFailedState()]);
+}
+
+function startJobWatcher(jobId, slug) {
+  pollJob(jobId, {
+    onUpdate: (j) => {
+      $('jobTitleHeading').textContent = j.stage || slug;
+      updateProgressUI(j);
+      if (j.status === 'paused') {
+        $('generateReelBtn').disabled = false;
+        setExecutionMode(state.executionMode);
+      }
+    },
+    onDone: async (j) => {
+      await applyRenderDoneState(j);
+      toast(`Reel "${j.slug}" ready in Video Vault!`, 'success');
+    },
+    onError: async (j) => {
+      $('generateReelBtn').disabled = false;
+      setExecutionMode(state.executionMode);
+      $('jobStatusPill').className = 'status-pill is-error';
+      $('jobStatusPill').textContent = 'FAILED';
+      $('jobTitleHeading').textContent = 'Failed — Saved Checkpoint Ready';
+      updateProgressUI({ ...j, status: 'error' });
+      await Promise.allSettled([refreshActiveAndFailedState(), loadScripts()]);
+    },
+  });
+}
+
+async function refreshActiveAndFailedState() {
+  try {
+    const res = await api('/api/jobs/active');
+    state.failedOrPaused = res.failedOrPaused || [];
+    if (res.quotaState) state.quotaState = res.quotaState;
+    renderFailedView();
+    return res.active || null;
+  } catch {
+    return null;
+  }
 }
 
 async function restoreActiveJob() {
-  try {
-    const res = await api('/api/jobs/active');
-    const job = res.active;
-    if (!job) return;
-    state.activeJobId = job.id;
-    if (job.status === 'running') {
-      applyRenderRunningState(job);
-      pollJob(job.id, {
-        onUpdate: (j) => {
-          $('jobTitleHeading').textContent = j.stage || j.slug;
-          updateProgressUI(j);
-        },
-        onDone: async (j) => {
-          await applyRenderDoneState(j);
-          toast(`Reel "${j.slug}" finished rendering!`, 'success');
-        },
-        onError: (j) => {
-          $('generateReelBtn').disabled = false;
-          setExecutionMode(state.executionMode);
-          $('jobStatusPill').className = 'status-pill is-error';
-          $('jobStatusPill').textContent = 'FAILED';
-          $('jobTitleHeading').textContent = 'Pipeline Error';
-          updateProgressUI({ ...j, status: 'error' });
-        },
-      });
-    } else if (job.status === 'done' && job.outPath) {
-      await applyRenderDoneState(job);
-    }
-  } catch {}
+  const job = await refreshActiveAndFailedState();
+  if (!job) return;
+  state.activeJobId = job.id;
+  if (job.status === 'running' || job.status === 'waiting_tokens') {
+    applyRenderRunningState(job);
+    startJobWatcher(job.id, job.slug);
+  } else if (job.status === 'paused') {
+    updateProgressUI(job);
+  } else if (job.status === 'error') {
+    $('jobStatusPill').className = 'status-pill is-error';
+    $('jobStatusPill').textContent = 'FAILED';
+    $('jobTitleHeading').textContent = `Failed: ${job.slug}`;
+    updateProgressUI(job);
+  } else if (job.status === 'done' && job.outPath) {
+    await applyRenderDoneState(job);
+  }
 }
 
 async function auditionVoice() {
@@ -521,9 +957,7 @@ async function auditionVoice() {
   const lang = autoLang === 'auto' ? (hasDevanagari ? 'hi' : 'en') : autoLang;
 
   const payload = {
-    text,
-    lang,
-    steps: 24,
+    text, lang, steps: 24,
     voiceMode: state.voiceMode,
     refWav: state.selectedVoice?.path || '',
     refTextPath: state.selectedVoice?.txtPath || '',
@@ -532,21 +966,15 @@ async function auditionVoice() {
     pitch: $('vdPitch').value,
     style: $('vdStyle').value,
   };
-
   if (state.voiceMode === 'auto') {
     const autoP = buildPayload().voiceDesign;
-    payload.gender = autoP.gender;
-    payload.age = autoP.age;
-    payload.pitch = autoP.pitch;
+    payload.gender = autoP.gender; payload.age = autoP.age; payload.pitch = autoP.pitch;
   }
 
   try {
     const { jobId } = await api('/api/voice-preview', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     });
-
     await pollJob(jobId, {
       onDone: (job) => {
         const player = $('auditionAudioPlayer');
@@ -581,9 +1009,7 @@ async function generateReel() {
 
   try {
     const res = await api('/api/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     });
     state.activeJobId = res.jobId;
     state.lastGeneratedSlug = res.slug;
@@ -597,26 +1023,7 @@ async function generateReel() {
       toast(`Queued "${res.slug}" in _queue for Antigravity custom direction!`, 'success');
       return;
     }
-
-    await pollJob(res.jobId, {
-      onUpdate: (job) => {
-        $('jobTitleHeading').textContent = job.stage || res.slug;
-        updateProgressUI(job);
-      },
-      onDone: async (job) => {
-        await applyRenderDoneState(job);
-        toast(`Reel "${res.slug}" ready in Video Vault!`, 'success');
-      },
-      onError: (job) => {
-        genBtn.disabled = false;
-        setExecutionMode(state.executionMode);
-        $('jobStatusPill').className = 'status-pill is-error';
-        $('jobStatusPill').textContent = 'FAILED';
-        $('jobTitleHeading').textContent = 'Pipeline Error';
-        updateProgressUI({ ...job, status: 'error' });
-        toast(`Render failed: ${job.error}`, 'error');
-      },
-    });
+    startJobWatcher(res.jobId, res.slug);
   } catch (err) {
     genBtn.disabled = false;
     setExecutionMode(state.executionMode);
@@ -632,9 +1039,7 @@ async function saveQueueBrief() {
   if (!textCheck.trim()) return toast('Enter a prompt or script before saving to queue.', 'error');
   try {
     const res = await api('/api/queue', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     });
     await copyText(res.agentCommand);
     toast(`Saved to _queue (${res.slug}) & copied director command!`, 'success');
@@ -644,7 +1049,6 @@ async function saveQueueBrief() {
   }
 }
 
-// Download or Native Mobile Share Sheet for Phone Camera Roll
 async function shareOrDownloadVideo(videoPath, title, caption) {
   if (!videoPath) return toast('No MP4 selected.', 'error');
   await copyText(caption || title || '');
@@ -676,7 +1080,6 @@ async function shareOrDownloadVideo(videoPath, title, caption) {
   toast('Downloading MP4 + copied caption to clipboard!', 'success');
 }
 
-// One-Click Publish Handler (Post Insta / Post YT -> Direct API -> Zapier -> Assisted/Share)
 async function publishVideo({ platform, videoPath, title, caption, btn }) {
   if (!videoPath) return toast('No MP4 file selected to publish.', 'error');
   const origText = btn ? btn.textContent : '';
@@ -684,19 +1087,17 @@ async function publishVideo({ platform, videoPath, title, caption, btn }) {
     btn.disabled = true;
     btn.textContent = platform === 'instagram' ? 'Posting IG…' : 'Posting YT…';
   }
-
   try {
     const res = await api('/api/publish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ platform, videoPath, title, caption, privacyStatus: 'private' }),
     });
-
     if (res.mode === 'api' && res.ok) {
       toast(`Published via ${platform.toUpperCase()} API! ${res.url || res.id || ''}`, 'success', 7000);
       if (res.url) window.open(res.url, '_blank');
     } else if (res.mode === 'zapier' && res.ok) {
-      toast(`Sent to Zapier → ${platform.toUpperCase()}! Your laptop served the signed .mp4 cleanly.`, 'success', 7500);
+      toast(`Sent to Zapier → ${platform.toUpperCase()}! Signed .mp4 served cleanly.`, 'success', 7500);
     } else if (res.mode === 'assisted') {
       const copied = await copyText(`${res.copyCaption || caption || title}`);
       window.open(res.openUrl, '_blank');
@@ -708,14 +1109,11 @@ async function publishVideo({ platform, videoPath, title, caption, btn }) {
   } catch (err) {
     toast(`Publish error: ${err.message}`, 'error');
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = origText;
-    }
+    if (btn) { btn.disabled = false; btn.textContent = origText; }
   }
 }
 
-// Queue Rendering
+// Queue & Vault Renderers
 function renderQueue() {
   const list = $('queueList');
   $('queueCountHint').textContent = `${state.queue.length} saved`;
@@ -742,14 +1140,11 @@ function renderQueue() {
   }
 }
 
-// Vault / History Rendering
 function getFilteredHistory() {
   const q = ($('vaultSearchInput')?.value || '').trim().toLowerCase();
   if (!q) return state.history;
   return state.history.filter(h =>
-    h.slug.toLowerCase().includes(q) ||
-    (h.style || '').toLowerCase().includes(q) ||
-    (h.socialCopy?.title || '').toLowerCase().includes(q)
+    h.slug.toLowerCase().includes(q) || (h.style || '').toLowerCase().includes(q) || (h.socialCopy?.title || '').toLowerCase().includes(q)
   );
 }
 
@@ -757,7 +1152,6 @@ function renderVaultList() {
   const container = $('vaultVideoList');
   const items = getFilteredHistory();
   $('vaultCountBadge').textContent = String(state.history.length);
-
   if (!items.length) {
     container.innerHTML = '<div class="empty-note">No rendered MP4 reels found matching filter.</div>';
     return;
@@ -794,38 +1188,21 @@ function renderVaultList() {
         </div>
       </div>
     `;
-
     card.addEventListener('click', () => selectVaultItem(item.slug));
-
     card.querySelector('.act-insta').addEventListener('click', (e) => {
       e.stopPropagation();
       selectVaultItem(item.slug);
-      publishVideo({
-        platform: 'instagram',
-        videoPath: item.primaryMp4,
-        title: item.socialCopy?.title || item.slug,
-        caption: item.socialCopy?.caption || item.slug,
-        btn: e.currentTarget,
-      });
+      publishVideo({ platform: 'instagram', videoPath: item.primaryMp4, title: item.socialCopy?.title || item.slug, caption: item.socialCopy?.caption || item.slug, btn: e.currentTarget });
     });
-
     card.querySelector('.act-yt').addEventListener('click', (e) => {
       e.stopPropagation();
       selectVaultItem(item.slug);
-      publishVideo({
-        platform: 'youtube',
-        videoPath: item.primaryMp4,
-        title: item.socialCopy?.title || item.slug,
-        caption: item.socialCopy?.caption || item.slug,
-        btn: e.currentTarget,
-      });
+      publishVideo({ platform: 'youtube', videoPath: item.primaryMp4, title: item.socialCopy?.title || item.slug, caption: item.socialCopy?.caption || item.slug, btn: e.currentTarget });
     });
-
     card.querySelector('.act-share').addEventListener('click', (e) => {
       e.stopPropagation();
       shareOrDownloadVideo(item.primaryMp4, item.socialCopy?.title || item.slug, item.socialCopy?.caption || '');
     });
-
     container.appendChild(card);
   }
 }
@@ -839,10 +1216,10 @@ function renderInspectorDoc() {
   if (!item) return;
   const tab = state.activeInfoTab;
   let text = '';
-  if (tab === 'treatment') text = item.treatment || 'No TREATMENT.md found for this project.';
-  else if (tab === 'srt') text = item.srt?.content || 'No .srt subtitle file found for this project.';
-  else if (tab === 'credits') text = item.credits || 'No CREDITS file found for this project.';
-  else if (tab === 'brief') text = item.brief ? JSON.stringify(item.brief, null, 2) : 'No brief.json saved (created outside Atelier composer).';
+  if (tab === 'treatment') text = item.treatment || 'No TREATMENT.md found.';
+  else if (tab === 'srt') text = item.srt?.content || 'No .srt subtitle file found.';
+  else if (tab === 'credits') text = item.credits || 'No CREDITS file found.';
+  else if (tab === 'brief') text = item.brief ? JSON.stringify(item.brief, null, 2) : 'No brief.json saved.';
   $('inspDocContent').textContent = text;
 }
 
@@ -874,7 +1251,6 @@ function selectVaultItem(slug) {
     $('inspectorContent').hidden = true;
     return;
   }
-
   $('inspectorEmpty').hidden = true;
   $('inspectorContent').hidden = false;
   $('inspStyleTag').textContent = (item.style || 'CUSTOM REEL').toUpperCase();
@@ -889,7 +1265,6 @@ function selectVaultItem(slug) {
     varSel.appendChild(o);
   }
   varSel.value = item.primaryMp4;
-
   const activeVid = item.videos.find(v => v.path === varSel.value) || item.videos[0];
   $('inspectorVideoPlayer').src = mediaUrl(activeVid.path);
   renderTelemetry(activeVid.probe);
@@ -897,7 +1272,6 @@ function selectVaultItem(slug) {
   $('inspSocialTitle').value = item.socialCopy?.title || item.slug;
   $('inspSocialCaption').value = item.socialCopy?.caption || '';
   $('inspRemasterBtn').disabled = !item.canRemasterIg;
-
   renderInspectorDoc();
 }
 
@@ -909,15 +1283,10 @@ async function remasterSelectedItem() {
   btn.textContent = 'Remastering…';
   try {
     const { jobId } = await api('/api/remaster', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dir: item.dir }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dir: item.dir }),
     });
     await pollJob(jobId, {
-      onDone: async () => {
-        await loadHistory(item.slug);
-        toast(`Re-mastered ${item.slug}_ig.mp4 (Rec.709 IG Ready)!`, 'success');
-      },
+      onDone: async () => { await loadHistory(item.slug); toast(`Re-mastered ${item.slug}_ig.mp4!`, 'success'); },
       onError: (job) => toast(`Remaster failed: ${job.error}`, 'error'),
     });
   } catch (err) {
@@ -982,34 +1351,51 @@ async function loadPublishStatus() {
   $('modalTunnelUrlInput').value = st.tunnelUrl || 'Local only (launch Remote .bat for phone URL)';
   if (st.studioPin) $('studioPinSettingInput').value = st.studioPin;
 
-  const tBadge = $('tunnelStatusBadge');
-  tBadge.textContent = st.tunnelUrl ? 'HTTPS Live' : 'Local Only';
-  tBadge.classList.toggle('is-connected', Boolean(st.tunnelUrl));
+  $('tunnelStatusBadge').textContent = st.tunnelUrl ? 'HTTPS Live' : 'Local Only';
+  $('tunnelStatusBadge').classList.toggle('is-connected', Boolean(st.tunnelUrl));
+
+  const gBadge = $('geminiCredBadge');
+  gBadge.textContent = st.hasGeminiKey ? 'Gemini Connected' : 'Built-in Engine';
+  gBadge.classList.toggle('is-connected', Boolean(st.hasGeminiKey));
 
   const zActive = st.zapierInstaConfigured || st.zapierYtConfigured;
-  const zBadge = $('zapierCredBadge');
-  zBadge.textContent = zActive ? 'Zapier Connected' : 'Not Set';
-  zBadge.classList.toggle('is-connected', zActive);
+  $('zapierCredBadge').textContent = zActive ? 'Zapier Connected' : 'Not Set';
+  $('zapierCredBadge').classList.toggle('is-connected', zActive);
 
-  const ytBadge = $('ytCredBadge');
-  ytBadge.textContent = st.youtubeConfigured ? 'OAuth Connected' : (st.zapierYtConfigured ? 'Using Zapier' : 'Fallback');
-  ytBadge.classList.toggle('is-connected', st.youtubeConfigured || st.zapierYtConfigured);
+  $('ytCredBadge').textContent = st.youtubeConfigured ? 'OAuth Connected' : (st.zapierYtConfigured ? 'Using Zapier' : 'Fallback');
+  $('ytCredBadge').classList.toggle('is-connected', st.youtubeConfigured || st.zapierYtConfigured);
 
-  const igBadge = $('igCredBadge');
-  igBadge.textContent = st.instagramConfigured ? 'Graph Connected' : (st.zapierInstaConfigured ? 'Using Zapier' : 'Fallback');
-  igBadge.classList.toggle('is-connected', st.instagramConfigured || st.zapierInstaConfigured);
+  $('igCredBadge').textContent = st.instagramConfigured ? 'Graph Connected' : (st.zapierInstaConfigured ? 'Using Zapier' : 'Fallback');
+  $('igCredBadge').classList.toggle('is-connected', st.instagramConfigured || st.zapierInstaConfigured);
 
-  $('socialStatusDot').classList.toggle('is-ready', st.youtubeConfigured || st.instagramConfigured || zActive);
+  $('socialStatusDot').classList.toggle('is-ready', st.youtubeConfigured || st.instagramConfigured || zActive || st.hasGeminiKey);
 }
 
 async function bootstrapAppData() {
-  await Promise.allSettled([loadHealth(), loadStyles(), loadVoices(), loadHistory(), loadPublishStatus()]);
+  await Promise.allSettled([loadHealth(), loadScripts(), loadStyles(), loadVoices(), loadHistory(), loadPublishStatus()]);
   await restoreActiveJob();
 }
 
 function bindEvents() {
+  $('navScriptsBtn').addEventListener('click', () => switchView('scripts'));
   $('navStudioBtn').addEventListener('click', () => switchView('studio'));
   $('navVaultBtn').addEventListener('click', () => switchView('vault'));
+  $('navFailedBtn').addEventListener('click', () => { refreshActiveAndFailedState(); switchView('failed'); });
+
+  // Alert bar quick buttons
+  $('alertResumeBtn').addEventListener('click', () => resumeJob(state.alertTargetJobId));
+  $('alertOpenFailedBtn').addEventListener('click', () => { refreshActiveAndFailedState(); switchView('failed'); });
+
+  // Scripts hub events
+  $('refreshScriptsBtn').addEventListener('click', refreshTenScripts);
+  document.querySelectorAll('[data-stab]').forEach(btn => {
+    btn.addEventListener('click', () => setScriptTab(btn.dataset.stab));
+  });
+
+  // Pause / Resume buttons inside Render Monitor
+  $('jobPauseBtn').addEventListener('click', pauseActiveJob);
+  $('jobResumeBtn').addEventListener('click', () => resumeJob(state.activeJobId));
+  $('refreshFailedBtn').addEventListener('click', refreshActiveAndFailedState);
 
   $('modeRawBtn').addEventListener('click', () => setPromptMode('raw'));
   $('modeGuidedBtn').addEventListener('click', () => setPromptMode('guided'));
@@ -1046,8 +1432,7 @@ function bindEvents() {
     reader.onload = async () => {
       try {
         const res = await api('/api/voices/upload', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ filename: file.name, base64: reader.result, transcript }),
         });
         state.voices = res.voices || [];
@@ -1069,29 +1454,11 @@ function bindEvents() {
   $('generateReelBtn').addEventListener('click', generateReel);
   $('saveQueueBriefBtn').addEventListener('click', saveQueueBrief);
 
-  // Instant result publish buttons
-  $('genPostInstaBtn').addEventListener('click', (e) => publishVideo({
-    platform: 'instagram',
-    videoPath: state.lastGeneratedOutPath,
-    title: state.lastGeneratedSlug,
-    caption: state.lastGeneratedSlug,
-    btn: e.currentTarget,
-  }));
-  $('genPostYtBtn').addEventListener('click', (e) => publishVideo({
-    platform: 'youtube',
-    videoPath: state.lastGeneratedOutPath,
-    title: state.lastGeneratedSlug,
-    caption: state.lastGeneratedSlug,
-    btn: e.currentTarget,
-  }));
+  $('genPostInstaBtn').addEventListener('click', (e) => publishVideo({ platform: 'instagram', videoPath: state.lastGeneratedOutPath, title: state.lastGeneratedSlug, caption: state.lastGeneratedSlug, btn: e.currentTarget }));
+  $('genPostYtBtn').addEventListener('click', (e) => publishVideo({ platform: 'youtube', videoPath: state.lastGeneratedOutPath, title: state.lastGeneratedSlug, caption: state.lastGeneratedSlug, btn: e.currentTarget }));
   $('genSharePhoneBtn').addEventListener('click', () => shareOrDownloadVideo(state.lastGeneratedOutPath, state.lastGeneratedSlug, state.lastGeneratedSlug));
-  $('genOpenFolderBtn').addEventListener('click', () => api('/api/open-folder', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path: state.lastGeneratedOutPath }),
-  }));
+  $('genOpenFolderBtn').addEventListener('click', () => api('/api/open-folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: state.lastGeneratedOutPath }) }));
 
-  // Vault controls
   $('vaultSearchInput').addEventListener('input', renderVaultList);
   $('refreshVaultBtn').addEventListener('click', () => loadHistory(state.selectedVaultSlug));
 
@@ -1112,35 +1479,12 @@ function bindEvents() {
     });
   });
 
-  $('inspPostInstaBtn').addEventListener('click', (e) => publishVideo({
-    platform: 'instagram',
-    videoPath: $('inspVariantSelect').value,
-    title: $('inspSocialTitle').value,
-    caption: $('inspSocialCaption').value,
-    btn: e.currentTarget,
-  }));
-  $('inspPostYtBtn').addEventListener('click', (e) => publishVideo({
-    platform: 'youtube',
-    videoPath: $('inspVariantSelect').value,
-    title: $('inspSocialTitle').value,
-    caption: $('inspSocialCaption').value,
-    btn: e.currentTarget,
-  }));
-  $('inspSharePhoneBtn').addEventListener('click', () => shareOrDownloadVideo(
-    $('inspVariantSelect').value,
-    $('inspSocialTitle').value,
-    $('inspSocialCaption').value
-  ));
+  $('inspPostInstaBtn').addEventListener('click', (e) => publishVideo({ platform: 'instagram', videoPath: $('inspVariantSelect').value, title: $('inspSocialTitle').value, caption: $('inspSocialCaption').value, btn: e.currentTarget }));
+  $('inspPostYtBtn').addEventListener('click', (e) => publishVideo({ platform: 'youtube', videoPath: $('inspVariantSelect').value, title: $('inspSocialTitle').value, caption: $('inspSocialCaption').value, btn: e.currentTarget }));
+  $('inspSharePhoneBtn').addEventListener('click', () => shareOrDownloadVideo($('inspVariantSelect').value, $('inspSocialTitle').value, $('inspSocialCaption').value));
   $('inspRemasterBtn').addEventListener('click', remasterSelectedItem);
-  $('inspOpenFolderBtn').addEventListener('click', () => api('/api/open-folder', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path: $('inspVariantSelect').value }),
-  }));
-  $('inspCopyCaptionBtn').addEventListener('click', async () => {
-    await copyText($('inspSocialCaption').value);
-    toast('Copied Reel/Shorts caption to clipboard.', 'success');
-  });
+  $('inspOpenFolderBtn').addEventListener('click', () => api('/api/open-folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: $('inspVariantSelect').value }) }));
+  $('inspCopyCaptionBtn').addEventListener('click', async () => { await copyText($('inspSocialCaption').value); toast('Copied Reel/Shorts caption.', 'success'); });
 
   $('inspLoadStudioBtn').addEventListener('click', () => {
     const item = getSelectedVaultItem();
@@ -1161,7 +1505,6 @@ function bindEvents() {
     toast(`Loaded "${item.slug}" into Studio Composer.`, 'info');
   });
 
-  // Social / Zapier / PIN Modal
   const toggleModal = (open) => { $('socialModal').hidden = !open; };
   $('openSocialModalBtn').addEventListener('click', () => toggleModal(true));
   $('closeSocialModalBtn').addEventListener('click', () => toggleModal(false));
@@ -1182,11 +1525,12 @@ function bindEvents() {
           zapierWebhookInsta: $('zapInstaInput').value,
           zapierWebhookYt: $('zapYtInput').value,
           studioPin: $('studioPinSettingInput').value,
+          geminiApiKey: $('geminiApiKeyInput').value,
         }),
       });
       await loadPublishStatus();
       toggleModal(false);
-      toast('Saved Zapier, Social API & PIN settings.', 'success');
+      toast('Saved Studio, Gemini, Zapier & PIN settings.', 'success');
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -1196,12 +1540,8 @@ function bindEvents() {
     try {
       if ($('ytClientIdInput').value.trim() && $('ytClientSecretInput').value.trim()) {
         await api('/api/publish/settings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ytClientId: $('ytClientIdInput').value,
-            ytClientSecret: $('ytClientSecretInput').value,
-          }),
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ytClientId: $('ytClientIdInput').value, ytClientSecret: $('ytClientSecretInput').value }),
         });
       }
       const { url } = await api('/auth/youtube/start');
@@ -1211,13 +1551,12 @@ function bindEvents() {
     }
   });
 
-  // Phone Remote Unlock Button
   $('connectPinBtn').addEventListener('click', async () => {
     const base = $('remoteBackendInput').value.trim().replace(/\/+$/, '');
     const pin = $('remotePinInput').value.trim();
     if (!base) {
       $('pinErrorNote').hidden = false;
-      $('pinErrorNote').textContent = 'Enter the active laptop tunnel URL (or launch Remote.bat on laptop).';
+      $('pinErrorNote').textContent = 'Enter active laptop tunnel URL (or wait for GitHub sync).';
       return;
     }
     state.apiBase = base;
@@ -1228,15 +1567,15 @@ function bindEvents() {
       const p = await fetch(`${base}/api/ping?pin=${encodeURIComponent(pin)}`).then(r => r.json());
       if (!p.authorized) {
         $('pinErrorNote').hidden = false;
-        $('pinErrorNote').textContent = 'Wrong Studio PIN. Check PIN on laptop screen.';
+        $('pinErrorNote').textContent = 'Wrong Studio PIN.';
         return;
       }
       $('pinModal').hidden = true;
       await bootstrapAppData();
       toast('Connected to home laptop studio!', 'success');
-    } catch (err) {
+    } catch {
       $('pinErrorNote').hidden = false;
-      $('pinErrorNote').textContent = 'Cannot reach laptop right now — make sure laptop is awake and Remote Studio is running.';
+      $('pinErrorNote').textContent = 'Cannot reach laptop right now — verify tunnel is active on laptop.';
     }
   });
 }
@@ -1246,7 +1585,7 @@ function bindEvents() {
   await resolveRemoteBackendConfig();
 
   if (!isLocalHost && !state.apiBase) {
-    showPinModal('Enter your laptop tunnel URL (or wait for GitHub Pages backend.json sync).');
+    showPinModal('Enter your laptop tunnel URL.');
     $('engineStatusText').textContent = 'Needs Laptop Link';
     return;
   }

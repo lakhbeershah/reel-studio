@@ -1,4 +1,5 @@
 {
   "apiBase": "https://families-speech-comes-revealed.trycloudflare.com",
-  "updatedAt": "2026-11-28T18:54:42.688Z"
+  "updatedAt": "2026-11-28T19:10:38.745Z",
+  "note": "Static GitHub Pages frontend points dynamically to your active laptop HTTPS tunnel."
 }
