@@ -1,0 +1,5 @@
+{
+  "apiBase": "https://code-precious-palm-identifies.trycloudflare.com",
+  "updatedAt": "2026-11-28T17:57:11.125Z",
+  "note": "Static GitHub Pages frontend points dynamically to your active laptop HTTPS tunnel."
+}

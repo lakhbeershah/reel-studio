@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Reel Atelier — Lemo-Opuscar &amp; VoiceStudio</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="atelier-shell">
+    <!-- Top Studio Header -->
+    <header class="topbar">
+      <div class="brand-lockup">
+        <span class="brand-aperture" aria-hidden="true"></span>
+        <div>
+          <div class="brand-title">REEL ATELIER</div>
+          <div class="brand-sub">Lemo-Opuscar &middot; VoiceStudio Vulkan</div>
+        </div>
+      </div>
+
+      <nav class="main-nav" aria-label="Primary Views">
+        <button class="nav-tab is-active" data-view="studio" id="navStudioBtn" type="button">
+          Studio Composer
+        </button>
+        <button class="nav-tab" data-view="vault" id="navVaultBtn" type="button">
+          Video Vault <span class="nav-badge" id="vaultCountBadge">0</span>
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <div class="engine-pill" id="engineStatusPill" title="Local Laptop Vulkan &amp; Lemo-Opuscar Runtime">
+          <span class="status-dot"></span>
+          <span id="engineStatusText">Connecting&hellip;</span>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="openSocialModalBtn" type="button">
+          <span class="dot-inline" id="socialStatusDot"></span>
+          Social &amp; Zapier
+        </button>
+      </div>
+    </header>
+
+    <!-- VIEW 1: STUDIO COMPOSER -->
+    <main class="view-pane is-active" id="viewStudio">
+      <div class="studio-grid">
+        <!-- Left Column: Prompt, Voice, Visual Direction -->
+        <section class="composer-column">
+          <!-- Step 1: Script & Prompt -->
+          <article class="plate">
+            <header class="plate-head">
+              <div>
+                <span class="step-tag">01 &middot; SCRIPT &amp; BRIEF</span>
+                <h1 class="plate-title">Paste Prompt or Direct Scene-by-Scene</h1>
+              </div>
+              <div class="segmented" role="tablist" aria-label="Prompt Mode">
+                <button class="seg-btn is-active" id="modeRawBtn" data-mode="raw" type="button">Paste Full Prompt</button>
+                <button class="seg-btn" id="modeGuidedBtn" data-mode="guided" type="button">Guided Brief</button>
+              </div>
+            </header>
+
+            <div class="field-row">
+              <div class="field-group grow">
+                <label class="field-label" for="reelTitleInput">Project Title / Reel Name</label>
+                <input class="input" id="reelTitleInput" type="text" placeholder="e.g. Papa Call, Night Bus, Late Coffee" />
+              </div>
+              <div class="field-group w-140">
+                <label class="field-label" for="targetDurInput">Target Sec</label>
+                <input class="input mono" id="targetDurInput" type="number" min="8" max="90" value="22" />
+              </div>
+            </div>
+
+            <!-- Raw Prompt Mode -->
+            <div id="rawPromptPane">
+              <div class="prompt-toolbar">
+                <span class="hint">Paste your full prompt or idea; your laptop runs everything locally on GPU.</span>
+                <div class="tool-links">
+                  <button class="link-btn" id="loadSamplePromptBtn" type="button">Load Papa Sample</button>
+                  <button class="link-btn" id="parsePromptBtn" type="button">Unpack to Guided &rarr;</button>
+                </div>
+              </div>
+              <textarea
+                class="textarea textarea-raw"
+                id="rawPromptInput"
+                rows="9"
+                placeholder="Paste your full reel prompt, script with (calm) emotions and (pause 0.8s) cues, voice notes, style preference, and CTA..."
+              ></textarea>
+            </div>
+
+            <!-- Guided Prompt Mode -->
+            <div id="guidedPromptPane" hidden>
+              <div class="prompt-toolbar">
+                <span class="hint">Tag delivery inline:</span>
+                <div class="chip-row" id="emotionChips">
+                  <button class="cue-chip" data-cue="(calm, grounded) " type="button">(calm)</button>
+                  <button class="cue-chip" data-cue="(soft, nostalgic) " type="button">(nostalgic)</button>
+                  <button class="cue-chip" data-cue="(heavy, quiet realization) " type="button">(realization)</button>
+                  <button class="cue-chip" data-cue="(warm, emotional) " type="button">(warm)</button>
+                  <button class="cue-chip" data-cue="(whisper/soft) " type="button">(whisper)</button>
+                  <button class="cue-chip" data-cue=" (pause 0.6s) " type="button">pause 0.6s</button>
+                  <button class="cue-chip" data-cue=" (pause 1.0s) " type="button">pause 1.0s</button>
+                </div>
+              </div>
+
+              <label class="field-label" for="scriptInput">Narration Script (Hindi / English / Hinglish)</label>
+              <textarea
+                class="textarea textarea-script"
+                id="scriptInput"
+                rows="5"
+                placeholder="(calm) Write each beat with optional emotion tags and pauses..."
+              ></textarea>
+
+              <div class="field-row two-col mt-12">
+                <div class="field-group">
+                  <label class="field-label" for="charactersWorldInput">Characters &amp; World</label>
+                  <textarea class="textarea" id="charactersWorldInput" rows="2" placeholder="Setting, silhouettes, props, emotional arc..."></textarea>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="paletteMoodInput">Color &amp; Lighting Mood</label>
+                  <textarea class="textarea" id="paletteMoodInput" rows="2" placeholder="e.g. Cool Dusk Blue -> Deep Warm Amber..."></textarea>
+                </div>
+              </div>
+
+              <div class="field-row two-col mt-12">
+                <div class="field-group">
+                  <label class="field-label" for="musicVibeInput">Music &amp; Sound Vibe</label>
+                  <input class="input" id="musicVibeInput" type="text" placeholder="e.g. Soft felt piano, warm cello swell, subtle rain..." />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="endingCtaInput">On-Screen Closing CTA</label>
+                  <input class="input" id="endingCtaInput" type="text" placeholder="e.g. &#2310;&#2332; &#2348;&#2367;&#2344;&#2366; &#2325;&#2366;&#2350; &#2325;&#2375; &#2325;&#2377;&#2354; &#2325;&#2352; &#2354;&#2375;&#2344;&#2366;" />
+                </div>
+              </div>
+
+              <label class="check-row mt-10">
+                <input id="hookPermissionInput" type="checkbox" checked />
+                <span>Keep exact script wording (no AI hook rewrite)</span>
+              </label>
+            </div>
+          </article>
+
+          <!-- Step 2: Voice Casting -->
+          <article class="plate">
+            <header class="plate-head">
+              <div>
+                <span class="step-tag">02 &middot; VOICE CASTING</span>
+                <h2 class="plate-title">Select Pre-Loaded Reference or Auto Voice</h2>
+              </div>
+              <div class="segmented" role="tablist" aria-label="Voice Selection Mode">
+                <button class="seg-btn is-active" id="vModePreloadedBtn" data-vmode="preloaded" type="button">Pre-Loaded</button>
+                <button class="seg-btn" id="vModeAutoBtn" data-vmode="auto" type="button">Auto Voice</button>
+                <button class="seg-btn" id="vModeDesignBtn" data-vmode="design" type="button">Voice Design</button>
+              </div>
+            </header>
+
+            <!-- Preloaded Voice Bank -->
+            <div id="voicePreloadedPane">
+              <div class="voice-toolbar">
+                <span class="hint" id="voiceCountHint">Scanning E:\VoiceStudio\voices&hellip;</span>
+                <label class="btn btn-ghost btn-xs upload-label">
+                  + Upload .wav / .mp3
+                  <input id="voiceUploadInput" type="file" accept=".wav,.mp3,.m4a,.ogg,.flac" hidden />
+                </label>
+              </div>
+              <div class="voice-grid" id="voiceBankList"></div>
+            </div>
+
+            <!-- Auto Voice -->
+            <div id="voiceAutoPane" hidden>
+              <div class="auto-voice-box">
+                <div class="auto-badge">AUTO-CAST DIRECTOR</div>
+                <p class="hint">
+                  Automatically pairs the best saved voice clone or synthesizes an age/tone-matched Hindi or English voice directly from your script cues and prompt direction (e.g. &ldquo;male deep narrator&rdquo; &rarr; Elder/Deep reference, &ldquo;late night RJ&rdquo; &rarr; Charvi bank).
+                </p>
+                <div class="field-row two-col mt-10">
+                  <div class="field-group">
+                    <label class="field-label" for="autoLanguageSelect">Language Hint</label>
+                    <select class="select" id="autoLanguageSelect">
+                      <option value="auto" selected>Auto-detect (Hindi / English)</option>
+                      <option value="hi">Hindi (Devanagari)</option>
+                      <option value="en">English</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="autoPersonaHint">Optional Tone Hint</label>
+                    <input class="input" id="autoPersonaHint" type="text" placeholder="e.g. calm older father, warm female RJ" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Voice Design -->
+            <div id="voiceDesignPane" hidden>
+              <div class="field-row four-col">
+                <div class="field-group">
+                  <label class="field-label" for="vdGender">Gender</label>
+                  <select class="select" id="vdGender">
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="vdAge">Age</label>
+                  <select class="select" id="vdAge">
+                    <option value="young adult">Young Adult</option>
+                    <option value="middle-aged" selected>Middle-Aged</option>
+                    <option value="elderly">Elder (50s-60s)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="vdPitch">Pitch</label>
+                  <select class="select" id="vdPitch">
+                    <option value="low" selected>Low / Deep</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="vdStyle">Style</label>
+                  <select class="select" id="vdStyle">
+                    <option value="warm intimate" selected>Warm Intimate</option>
+                    <option value="whisper">Soft Whisper</option>
+                    <option value="serious">Grounded / Serious</option>
+                    <option value="expressive">Expressive</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Audition Bar -->
+            <div class="audition-bar">
+              <input
+                class="input grow"
+                id="auditionLineInput"
+                type="text"
+                value="&#2310;&#2332; &#2348;&#2367;&#2344;&#2366; &#2325;&#2367;&#2360;&#2368; &#2325;&#2366;&#2350; &#2325;&#2375; &#2325;&#2377;&#2354; &#2325;&#2352; &#2354;&#2375;&#2344;&#2366;... &#2346;&#2366;&#2346;&#2366;, &#2310;&#2346; &#2336;&#2368;&#2325; &#2361;&#2379; &#2344;&#2366;?"
+                placeholder="Type one line to test voice synthesis on Vulkan GPU..."
+              />
+              <button class="btn btn-secondary btn-sm" id="auditionVoiceBtn" type="button">Audition Voice</button>
+              <audio class="mini-audio" id="auditionAudioPlayer" controls hidden></audio>
+            </div>
+          </article>
+
+          <!-- Step 3: Visual Direction & Render Action -->
+          <article class="plate">
+            <header class="plate-head">
+              <div>
+                <span class="step-tag">03 &middot; VISUAL DIRECTION &amp; EXECUTION</span>
+                <h2 class="plate-title">Lemo-Opuscar Style &amp; Laptop Render Engine</h2>
+              </div>
+            </header>
+
+            <div class="field-row two-col">
+              <div class="field-group">
+                <label class="field-label" for="styleSelect">Film Style (Lemo-Opuscar Library)</label>
+                <select class="select" id="styleSelect"></select>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="styleFilterInput">Quick Filter Style</label>
+                <input class="input" id="styleFilterInput" type="search" placeholder="Filter by watercolor, shadow, ink, sci-fi..." />
+              </div>
+            </div>
+
+            <div class="engine-mode-bar mt-12">
+              <span class="field-label">Laptop Execution Mode:</span>
+              <div class="segmented" role="tablist" aria-label="Execution Mode">
+                <button class="seg-btn is-active" id="execAutoBtn" data-exec="auto" type="button">Auto GPU Render (~2-3m)</button>
+                <button class="seg-btn" id="execQueueBtn" data-exec="queue_antigravity" type="button">Antigravity Queue (_queue)</button>
+              </div>
+            </div>
+
+            <div class="mastering-strip">
+              <label class="check-row">
+                <input id="igPresetCheckbox" type="checkbox" checked />
+                <span>Instagram Reels Master (9:16 1080&times;1920 &middot; Rec.709 &middot; -14 LUFS &middot; High-Bitrate)</span>
+              </label>
+            </div>
+
+            <div class="action-bar">
+              <button class="btn btn-primary btn-lg" id="generateReelBtn" type="button">
+                Generate Reel Video
+              </button>
+              <button class="btn btn-secondary" id="saveQueueBriefBtn" type="button" title="Save structured brief to _queue for custom Antigravity agent direction">
+                Save Bespoke Brief (_queue)
+              </button>
+            </div>
+          </article>
+        </section>
+
+        <!-- Right Column: Live % Progress, ETA & Queue -->
+        <aside class="monitor-column">
+          <article class="plate console-plate">
+            <header class="plate-head">
+              <div>
+                <span class="step-tag">LAPTOP RENDER MONITOR</span>
+                <h2 class="plate-title" id="jobTitleHeading">Idle &middot; Ready for Production</h2>
+              </div>
+              <span class="status-pill is-idle" id="jobStatusPill">STANDBY</span>
+            </header>
+
+            <div class="stage-track" id="stageTrack">
+              <div class="stage-step" data-stage="voice">1. Voice TTS</div>
+              <div class="stage-step" data-stage="align">2. Captions</div>
+              <div class="stage-step" data-stage="audio">3. Score &amp; Mix</div>
+              <div class="stage-step" data-stage="render">4. Video &amp; IG</div>
+            </div>
+
+            <!-- Live Percentage + ETA Readout -->
+            <div class="progress-meter-wrap" id="progressMeterWrap">
+              <div class="progress-top-row">
+                <span class="progress-pct mono" id="jobPercentText">0%</span>
+                <span class="progress-eta mono" id="jobEtaText">Est. 2m 10s when started</span>
+              </div>
+              <div class="progress-bar-bg">
+                <div class="progress-bar-fill" id="jobProgressBar" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <!-- Instant Result Card when generation finishes -->
+            <div class="result-stage" id="generatedResultBox" hidden>
+              <div class="result-video-frame">
+                <video id="generatedVideoPlayer" controls playsinline></video>
+              </div>
+              <div class="result-meta">
+                <div class="result-name" id="generatedResultName"></div>
+                <div class="result-specs mono" id="generatedResultSpecs"></div>
+                <div class="result-publish-row">
+                  <button class="btn btn-insta btn-sm" id="genPostInstaBtn" type="button">Post Insta</button>
+                  <button class="btn btn-yt btn-sm" id="genPostYtBtn" type="button">Post YT</button>
+                  <button class="btn btn-secondary btn-sm" id="genSharePhoneBtn" type="button">Save / Share</button>
+                  <button class="btn btn-ghost btn-sm" id="genOpenFolderBtn" type="button">Folder</button>
+                </div>
+              </div>
+            </div>
+
+            <pre class="log-terminal" id="jobLogOutput">Select or paste a reel prompt, choose Pre-loaded or Auto voice, and click "Generate Reel Video".
+Everything runs on your laptop's Vulkan GPU &amp; Lemo-Opuscar renderer, even if you close this tab and reopen from your phone later.</pre>
+          </article>
+
+          <article class="plate queue-plate">
+            <header class="plate-head">
+              <div>
+                <span class="step-tag">ANTIGRAVITY QUEUE (_queue)</span>
+                <h3 class="plate-title">Saved Bespoke Briefs</h3>
+              </div>
+              <span class="mono hint" id="queueCountHint">0 saved</span>
+            </header>
+            <div class="queue-list" id="queueList">
+              <div class="empty-note">No saved agent briefs yet.</div>
+            </div>
+          </article>
+        </aside>
+      </div>
+    </main>
+
+    <!-- VIEW 2: VIDEO VAULT (HISTORY + ONE-CLICK POST INSTA / POST YT) -->
+    <main class="view-pane" id="viewVault">
+      <div class="vault-layout">
+        <!-- Left Rail: All History Videos with direct Post Insta & Post YT buttons -->
+        <section class="vault-list-pane">
+          <header class="vault-toolbar">
+            <div>
+              <span class="step-tag">VAULT &amp; DISTRIBUTION</span>
+              <h1 class="plate-title">Generated Reels History</h1>
+            </div>
+            <div class="vault-controls">
+              <input class="input input-sm" id="vaultSearchInput" type="search" placeholder="Filter videos or styles&hellip;" />
+              <button class="btn btn-ghost btn-sm" id="refreshVaultBtn" type="button">Refresh</button>
+            </div>
+          </header>
+
+          <div class="vault-cards" id="vaultVideoList">
+            <div class="empty-note">Loading history reels&hellip;</div>
+          </div>
+        </section>
+
+        <!-- Right Theatre Inspector -->
+        <aside class="vault-inspector" id="vaultInspector">
+          <div class="inspector-empty" id="inspectorEmpty">
+            Select a reel from History to inspect telemetry, captions, treatment notes, or publish directly.
+          </div>
+
+          <div class="inspector-content" id="inspectorContent" hidden>
+            <div class="inspector-top">
+              <div class="theatre-frame">
+                <video id="inspectorVideoPlayer" controls playsinline></video>
+              </div>
+
+              <div class="inspector-summary">
+                <div class="inspector-header">
+                  <div>
+                    <span class="step-tag" id="inspStyleTag">STYLE</span>
+                    <h2 class="insp-title" id="inspTitle">&mdash;</h2>
+                  </div>
+                  <select class="select select-sm mono" id="inspVariantSelect" title="Select video file variant"></select>
+                </div>
+
+                <div class="telemetry-grid mono" id="inspTelemetryGrid"></div>
+
+                <!-- Primary One-Click Actions -->
+                <div class="insp-publish-actions">
+                  <button class="btn btn-insta" id="inspPostInstaBtn" type="button">Post Insta</button>
+                  <button class="btn btn-yt" id="inspPostYtBtn" type="button">Post YT</button>
+                  <button class="btn btn-secondary btn-sm" id="inspSharePhoneBtn" type="button">Save / Share</button>
+                  <button class="btn btn-secondary btn-sm" id="inspRemasterBtn" type="button" title="Build or re-master Rec.709 IG variant">Remaster IG</button>
+                  <button class="btn btn-ghost btn-sm" id="inspOpenFolderBtn" type="button">Open Folder</button>
+                  <button class="btn btn-ghost btn-sm" id="inspLoadStudioBtn" type="button">Remix</button>
+                </div>
+
+                <!-- Editable Social Post Copy -->
+                <div class="social-copy-box">
+                  <div class="copy-head">
+                    <label class="field-label" for="inspSocialTitle">Reel / Shorts Title &amp; Caption</label>
+                    <button class="link-btn" id="inspCopyCaptionBtn" type="button">Copy Caption</button>
+                  </div>
+                  <input class="input input-sm" id="inspSocialTitle" type="text" placeholder="YouTube Shorts / Reel title..." />
+                  <textarea class="textarea textarea-sm mt-8" id="inspSocialCaption" rows="4" placeholder="Instagram &amp; YouTube description + hashtags..."></textarea>
+                </div>
+              </div>
+            </div>
+
+            <!-- Treatment / SRT / Credits Info Tabs -->
+            <div class="info-tabs-bar">
+              <div class="segmented">
+                <button class="seg-btn is-active" data-infotab="treatment" type="button">Treatment</button>
+                <button class="seg-btn" data-infotab="srt" type="button">Subtitles (.srt)</button>
+                <button class="seg-btn" data-infotab="credits" type="button">Credits</button>
+                <button class="seg-btn" data-infotab="brief" type="button">Prompt / Brief</button>
+              </div>
+            </div>
+            <pre class="info-doc-view" id="inspDocContent"></pre>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <!-- Remote PIN Unlock Overlay (shown ONLY on remote GitHub Pages / Tunnel access when locked) -->
+  <div class="modal-backdrop" id="pinModal" hidden>
+    <div class="modal-dialog pin-dialog" role="dialog" aria-modal="true" aria-labelledby="pinModalTitle">
+      <header class="modal-head">
+        <div>
+          <span class="step-tag">PHONE &rarr; LAPTOP BRIDGE</span>
+          <h2 class="plate-title" id="pinModalTitle">Connect to Your Laptop Studio</h2>
+        </div>
+      </header>
+      <div class="modal-body">
+        <div class="field-group">
+          <label class="field-label" for="remoteBackendInput">Laptop Tunnel HTTPS URL (auto-loaded from GitHub Pages)</label>
+          <input class="input mono" id="remoteBackendInput" type="url" placeholder="https://....trycloudflare.com" />
+        </div>
+        <div class="field-group mt-10">
+          <label class="field-label" for="remotePinInput">Studio Access PIN</label>
+          <input class="input mono" id="remotePinInput" type="password" inputmode="numeric" placeholder="4-digit PIN shown on laptop" />
+        </div>
+        <div class="hint mt-8" id="pinErrorNote" style="color: var(--crimson);" hidden></div>
+      </div>
+      <footer class="modal-foot">
+        <button class="btn btn-primary" id="connectPinBtn" type="button">Unlock &amp; Connect</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Social, Zapier & Remote Access Modal -->
+  <div class="modal-backdrop" id="socialModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="socialModalTitle">
+      <header class="modal-head">
+        <div>
+          <span class="step-tag">PHONE REMOTE &middot; ZAPIER &middot; DIRECT API</span>
+          <h2 class="plate-title" id="socialModalTitle">Publishing &amp; Remote Phone Setup</h2>
+        </div>
+        <button class="btn btn-ghost btn-xs" id="closeSocialModalBtn" type="button">&times; Close</button>
+      </header>
+
+      <div class="modal-body modal-scroll">
+        <!-- Remote Status + PIN -->
+        <section class="cred-section">
+          <div class="cred-head">
+            <h3>Laptop Remote Tunnel &amp; Phone Access PIN</h3>
+            <span class="cred-badge" id="tunnelStatusBadge">Local Only</span>
+          </div>
+          <div class="field-row two-col">
+            <div class="field-group">
+              <label class="field-label" for="modalTunnelUrlInput">Active Tunnel HTTPS URL</label>
+              <input class="input mono" id="modalTunnelUrlInput" type="text" readonly placeholder="Start Launch Remote.bat to open tunnel" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="studioPinSettingInput">Studio Access PIN (for Phone)</label>
+              <input class="input mono" id="studioPinSettingInput" type="text" placeholder="e.g. 4821" />
+            </div>
+          </div>
+        </section>
+
+        <!-- Zapier Webhooks -->
+        <section class="cred-section">
+          <div class="cred-head">
+            <h3>Zapier One-Click Auto-Posting (Phone &rarr; Laptop &rarr; Insta / YT)</h3>
+            <span class="cred-badge" id="zapierCredBadge">Not Set</span>
+          </div>
+          <p class="hint" style="margin: 0 0 10px;">
+            Create a Zap with <strong>Webhooks by Zapier (Catch Hook)</strong> sending <code>video_url</code>, <code>title</code>, <code>caption</code> to <strong>YouTube (Upload Video)</strong> / <strong>Instagram for Business (Publish Video)</strong>. Your laptop generates a signed temporary HTTPS <code>.mp4</code> URL automatically.
+          </p>
+          <div class="field-group">
+            <label class="field-label" for="zapSharedInput">Zapier Unified Webhook URL (handles both or routes by platform)</label>
+            <input class="input mono" id="zapSharedInput" type="url" placeholder="https://hooks.zapier.com/hooks/catch/..." />
+          </div>
+          <div class="field-row two-col mt-8">
+            <div class="field-group">
+              <label class="field-label" for="zapInstaInput">Instagram-Only Webhook URL (optional)</label>
+              <input class="input mono" id="zapInstaInput" type="url" placeholder="https://hooks.zapier.com/hooks/catch/..." />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="zapYtInput">YouTube-Only Webhook URL (optional)</label>
+              <input class="input mono" id="zapYtInput" type="url" placeholder="https://hooks.zapier.com/hooks/catch/..." />
+            </div>
+          </div>
+        </section>
+
+        <!-- Direct YouTube Data API v3 -->
+        <section class="cred-section">
+          <div class="cred-head">
+            <h3>YouTube Data API v3 (Direct OAuth Optional)</h3>
+            <span class="cred-badge" id="ytCredBadge">Fallback</span>
+          </div>
+          <div class="field-row two-col">
+            <div class="field-group">
+              <label class="field-label" for="ytClientIdInput">Google OAuth Client ID</label>
+              <input class="input mono" id="ytClientIdInput" type="text" placeholder="...apps.googleusercontent.com" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="ytClientSecretInput">Google OAuth Client Secret</label>
+              <input class="input mono" id="ytClientSecretInput" type="password" placeholder="GOCSPX-..." />
+            </div>
+          </div>
+          <div class="field-row mt-8">
+            <div class="field-group grow">
+              <label class="field-label" for="ytRefreshTokenInput">OAuth Refresh Token</label>
+              <input class="input mono" id="ytRefreshTokenInput" type="password" placeholder="1//..." />
+            </div>
+            <div class="field-group align-end">
+              <button class="btn btn-yt btn-sm" id="connectYoutubeOAuthBtn" type="button">Connect Google Account</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Direct Meta Instagram Graph API -->
+        <section class="cred-section">
+          <div class="cred-head">
+            <h3>Instagram Graph API (Direct Optional)</h3>
+            <span class="cred-badge" id="igCredBadge">Fallback</span>
+          </div>
+          <div class="field-row two-col">
+            <div class="field-group">
+              <label class="field-label" for="igUserIdInput">IG Business Account ID</label>
+              <input class="input mono" id="igUserIdInput" type="text" placeholder="178414..." />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="igAccessTokenInput">Meta Long-Lived Access Token</label>
+              <input class="input mono" id="igAccessTokenInput" type="password" placeholder="EAAG..." />
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <footer class="modal-foot">
+        <button class="btn btn-ghost" id="cancelSocialModalBtn" type="button">Cancel</button>
+        <button class="btn btn-primary" id="saveSocialCredsBtn" type="button">Save Settings</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Toast Notification Stack -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
